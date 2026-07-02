@@ -33,6 +33,20 @@
 - 列表和引用上下文提示。
 - 状态栏快速开关。
 
+## 安装
+
+### 从社区插件市场
+
+在 Obsidian 的「设置 → 第三方插件 → 浏览」中搜索 `AI Autocomplete`，安装并启用。（提交社区市场通过后可用。）
+
+### 手动安装（从 GitHub Release）
+
+1. 在本仓库的 [Releases](../../releases) 页面下载最新版本的 `main.js`、`manifest.json`、`styles.css`。
+2. 在你的 vault 中创建目录 `.obsidian/plugins/ai-autocomplete/`，将上述三个文件放入其中。
+3. 重启 Obsidian 或重载插件，在「第三方插件」列表中启用 `AI Autocomplete`。
+
+启用后，在插件设置中配置服务商、Base URL、API Key 与模型即可开始使用。
+
 ## 开发
 
 ```bash
@@ -190,5 +204,3 @@ macOS 会使用 `Option`、`Command` 和 `Control` 名称显示修饰键。插�
 ## 使用限制
 
 当前版本只使用当前文件的局部上下文（含本文大纲与风格示例），不会检索整个 vault。当前版本不包含聊天、全文改写、跨 vault RAG 或遥测。
-
-项目进度和后续工作记录在 [`docs/PROJECT_PROGRESS.md`](docs/PROJECT_PROGRESS.md)。
