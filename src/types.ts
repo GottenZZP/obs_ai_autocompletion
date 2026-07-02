@@ -103,6 +103,10 @@ export interface EditSuggestion {
   sites: EditSite[];
   activeIndex: number;
   requestId: number;
+  // Original number of sites when the suggestion was first shown, so the
+  // step-through UI can render a stable "‹done/total›" progress counter as
+  // sites are applied and removed from `sites`.
+  total: number;
 }
 
 export interface GhostTextHandlers {

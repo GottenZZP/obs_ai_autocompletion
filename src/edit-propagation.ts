@@ -21,13 +21,18 @@ interface EditSuggestionState {
 class EditInsertWidget extends WidgetType {
   constructor(
     private readonly text: string,
-    private readonly focused: boolean
+    private readonly focused: boolean,
+    private readonly counter: string
   ) {
     super();
   }
 
   eq(other: EditInsertWidget): boolean {
-    return other.text === this.text && other.focused === this.focused;
+    return (
+      other.text === this.text &&
+      other.focused === this.focused &&
+      other.counter === this.counter
+    );
   }
 
   toDOM(): HTMLElement {
@@ -37,6 +42,16 @@ class EditInsertWidget extends WidgetType {
       : "ai-edit-new";
     element.setAttribute("aria-hidden", "true");
     element.textContent = this.text;
+
+    // Show a ‹current/total› progress counter on the focused site so the user
+    // knows how far along the step-through they are and how many remain.
+    if (this.counter) {
+      const counter = document.createElement("span");
+      counter.className = "ai-edit-counter";
+      counter.textContent = this.counter;
+      element.appendChild(counter);
+    }
+
     return element;
   }
 
@@ -49,6 +64,11 @@ function buildEditDecorations(suggestion: EditSuggestion): DecorationSet {
   const sites = suggestion.sites
     .map((site, index) => ({ site, index }))
     .sort((a, b) => a.site.from - b.site.from || a.site.to - b.site.to);
+
+  // "‹done/total›" — how many sites have been applied plus the current one,
+  // out of the original total. Shown only on the focused site.
+  const applied = suggestion.total - suggestion.sites.length;
+  const counter = `‹${applied + 1}/${suggestion.total}›`;
 
   const decorations: Range<Decoration>[] = [];
   for (const { site, index } of sites) {
@@ -63,11 +83,16 @@ function buildEditDecorations(suggestion: EditSuggestion): DecorationSet {
       );
     }
 
-    // Inserted replacement shown right after the old text.
-    if (site.newText) {
+    // Inserted replacement shown right after the old text. The focused site
+    // always gets a widget (even a pure deletion) so the counter is visible.
+    if (site.newText || focused) {
       decorations.push(
         Decoration.widget({
-          widget: new EditInsertWidget(site.newText, focused),
+          widget: new EditInsertWidget(
+            site.newText,
+            focused,
+            focused ? counter : ""
+          ),
           side: 1
         }).range(site.to)
       );
@@ -165,7 +190,8 @@ export function acceptFocusedEdit(view: EditorView): boolean {
       showEditSuggestion(view, {
         sites: remaining,
         activeIndex: 0,
-        requestId: suggestion.requestId
+        requestId: suggestion.requestId,
+        total: suggestion.total
       });
     }
     return true;
@@ -205,7 +231,8 @@ export function acceptFocusedEdit(view: EditorView): boolean {
     effects: setEditSuggestionEffect.of({
       sites: mapped,
       activeIndex: nextIndex,
-      requestId: suggestion.requestId
+      requestId: suggestion.requestId,
+      total: suggestion.total
     }),
     annotations: Transaction.userEvent.of("input.complete"),
     scrollIntoView: true

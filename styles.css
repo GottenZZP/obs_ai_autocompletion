@@ -37,6 +37,16 @@
   padding: 0 0.1em;
 }
 
+.ai-edit-counter {
+  margin-left: 0.35em;
+  padding: 0 0.3em;
+  border-radius: 0.35em;
+  font-size: 0.85em;
+  background: var(--background-modifier-border);
+  color: var(--text-muted);
+  opacity: 0.9;
+}
+
 .ai-autocomplete-status {
   cursor: pointer;
   user-select: none;

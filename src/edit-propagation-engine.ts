@@ -226,7 +226,8 @@ export class EditPropagationEngine {
       showEditSuggestion(view, {
         sites,
         activeIndex: 0,
-        requestId
+        requestId,
+        total: sites.length
       });
     } catch (error) {
       // Edit propagation is best-effort; swallow errors silently so it never
