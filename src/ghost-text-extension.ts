@@ -11,9 +11,22 @@ import {
   EditorView,
   WidgetType,
   keymap,
-  type DecorationSet
+  type DecorationSet,
+  type ViewUpdate
 } from "@codemirror/view";
-import type { GhostSuggestion, GhostTextHandlers } from "./types";
+import { matchesShortcut } from "./shortcuts";
+import {
+  acceptFocusedEdit,
+  dismissEditSuggestion,
+  editSuggestionField,
+  getEditSuggestion
+} from "./edit-propagation";
+import type {
+  AutocompleteSettings,
+  DocEditInfo,
+  GhostSuggestion,
+  GhostTextHandlers
+} from "./types";
 
 interface GhostTextState {
   suggestion: GhostSuggestion | null;
@@ -21,19 +34,30 @@ interface GhostTextState {
 }
 
 class GhostTextWidget extends WidgetType {
-  constructor(private readonly text: string) {
+  constructor(
+    private readonly text: string,
+    private readonly counter: string
+  ) {
     super();
   }
 
   eq(other: GhostTextWidget): boolean {
-    return other.text === this.text;
+    return other.text === this.text && other.counter === this.counter;
   }
 
   toDOM(): HTMLElement {
     const element = document.createElement("span");
     element.className = "ai-autocomplete-ghost";
-    element.textContent = this.text;
     element.setAttribute("aria-hidden", "true");
+    element.textContent = this.text;
+
+    if (this.counter) {
+      const counter = document.createElement("span");
+      counter.className = "ai-autocomplete-ghost-counter";
+      counter.textContent = this.counter;
+      element.appendChild(counter);
+    }
+
     return element;
   }
 
@@ -42,8 +66,27 @@ class GhostTextWidget extends WidgetType {
   }
 }
 
+export function activeCandidate(suggestion: GhostSuggestion): string {
+  return suggestion.candidates[suggestion.activeIndex] ?? "";
+}
+
+function buildDecorations(suggestion: GhostSuggestion): DecorationSet {
+  const counter =
+    suggestion.candidates.length > 1
+      ? `‹${suggestion.activeIndex + 1}/${suggestion.candidates.length}›`
+      : "";
+  const decoration = Decoration.widget({
+    widget: new GhostTextWidget(activeCandidate(suggestion), counter),
+    side: 1
+  }).range(suggestion.from);
+
+  return Decoration.set([decoration]);
+}
+
 export const setGhostSuggestionEffect =
   StateEffect.define<GhostSuggestion | null>();
+
+export const cycleCandidateEffect = StateEffect.define<number>();
 
 const emptyGhostState: GhostTextState = {
   suggestion: null,
@@ -56,25 +99,21 @@ export const ghostTextField = StateField.define<GhostTextState>({
     let next = transaction.docChanged ? emptyGhostState : value;
 
     for (const effect of transaction.effects) {
-      if (!effect.is(setGhostSuggestionEffect)) {
-        continue;
+      if (effect.is(setGhostSuggestionEffect)) {
+        const suggestion = effect.value;
+        next = suggestion
+          ? { suggestion, decorations: buildDecorations(suggestion) }
+          : emptyGhostState;
+      } else if (effect.is(cycleCandidateEffect)) {
+        const current = next.suggestion;
+        if (current && current.candidates.length > 1) {
+          const count = current.candidates.length;
+          const activeIndex =
+            (current.activeIndex + effect.value + count) % count;
+          const suggestion = { ...current, activeIndex };
+          next = { suggestion, decorations: buildDecorations(suggestion) };
+        }
       }
-
-      const suggestion = effect.value;
-      if (!suggestion) {
-        next = emptyGhostState;
-        continue;
-      }
-
-      const decoration = Decoration.widget({
-        widget: new GhostTextWidget(suggestion.text),
-        side: 1
-      }).range(suggestion.from);
-
-      next = {
-        suggestion,
-        decorations: Decoration.set([decoration])
-      };
     }
 
     return next;
@@ -109,24 +148,25 @@ export function clearGhostSuggestion(view: EditorView): void {
 }
 
 export function createGhostTextExtension(
-  handlers: GhostTextHandlers
+  handlers: GhostTextHandlers,
+  getSettings: () => AutocompleteSettings
 ): Extension {
-  const suggestionKeymap = Prec.highest(
-    keymap.of([
-      {
-        key: "Tab",
-        run: acceptSuggestion
-      },
-      {
-        key: "Escape",
-        run: dismissSuggestion
-      }
-    ])
-  );
-
   return [
     ghostTextField,
-    suggestionKeymap,
+    editSuggestionField,
+    Prec.highest(
+      keymap.of([
+        {
+          any: (view, event) =>
+            handleConfiguredShortcut(
+              view,
+              event,
+              handlers,
+              getSettings
+            )
+        }
+      ])
+    ),
     EditorView.updateListener.of((update) => {
       const accepted = update.transactions.some((transaction) =>
         transaction.isUserEvent("input.complete")
@@ -138,6 +178,14 @@ export function createGhostTextExtension(
         update.selectionSet,
         accepted
       );
+
+      // Feed genuine user edits (not our own accepts) to edit propagation.
+      if (update.docChanged && !accepted) {
+        const edit = extractDocEdit(update);
+        if (edit) {
+          handlers.onDocEdit(update.view, edit);
+        }
+      }
     }),
     EditorView.domEventHandlers({
       compositionstart: (_event, view) => {
@@ -154,6 +202,81 @@ export function createGhostTextExtension(
       }
     })
   ];
+}
+
+// Collapse an update's changes into a single edited region for propagation.
+function extractDocEdit(update: ViewUpdate): DocEditInfo | null {
+  let fromA = Infinity;
+  let toA = -1;
+  let fromB = Infinity;
+  let toB = -1;
+
+  update.changes.iterChanges((fA, tA, fB, tB) => {
+    fromA = Math.min(fromA, fA);
+    toA = Math.max(toA, tA);
+    fromB = Math.min(fromB, fB);
+    toB = Math.max(toB, tB);
+  });
+
+  if (toB < 0) {
+    return null;
+  }
+
+  return {
+    fromB,
+    toB,
+    oldText: update.startState.doc.sliceString(fromA, toA),
+    newText: update.state.doc.sliceString(fromB, toB)
+  };
+}
+
+export function handleConfiguredShortcut(
+  view: EditorView,
+  event: KeyboardEvent,
+  handlers: GhostTextHandlers,
+  getSettings: () => AutocompleteSettings
+): boolean {
+  if (event.repeat) {
+    return false;
+  }
+
+  const settings = getSettings();
+
+  // Edit-propagation suggestions take priority over ghost-text for accept/dismiss.
+  if (getEditSuggestion(view.state)) {
+    let editHandled = false;
+    if (matchesShortcut(event, settings.acceptShortcut)) {
+      editHandled = acceptFocusedEdit(view);
+    } else if (matchesShortcut(event, settings.dismissShortcut)) {
+      editHandled = dismissEditSuggestion(view);
+    }
+    if (editHandled) {
+      event.preventDefault();
+      return true;
+    }
+  }
+
+  if (!getGhostSuggestion(view.state)) {
+    return false;
+  }
+
+  let handled = false;
+  if (matchesShortcut(event, settings.acceptShortcut)) {
+    handled = acceptSuggestion(view);
+  } else if (matchesShortcut(event, settings.regenerateShortcut)) {
+    handled = refreshSuggestion(view, handlers);
+  } else if (matchesShortcut(event, settings.dismissShortcut)) {
+    handled = dismissSuggestion(view);
+  } else if (matchesShortcut(event, settings.nextCandidateShortcut)) {
+    handled = cycleSuggestion(view, 1);
+  } else if (matchesShortcut(event, settings.prevCandidateShortcut)) {
+    handled = cycleSuggestion(view, -1);
+  }
+
+  if (handled) {
+    event.preventDefault();
+  }
+  return handled;
 }
 
 function acceptSuggestion(view: EditorView): boolean {
@@ -177,18 +300,36 @@ function acceptSuggestion(view: EditorView): boolean {
     return false;
   }
 
+  const text = activeCandidate(suggestion);
+  if (!text) {
+    clearGhostSuggestion(view);
+    return false;
+  }
+
   view.dispatch({
     changes: {
       from: suggestion.from,
-      insert: suggestion.text
+      insert: text
     },
     selection: {
-      anchor: suggestion.from + suggestion.text.length
+      anchor: suggestion.from + text.length
     },
     effects: setGhostSuggestionEffect.of(null),
     annotations: Transaction.userEvent.of("input.complete")
   });
 
+  return true;
+}
+
+function cycleSuggestion(view: EditorView, delta: number): boolean {
+  const suggestion = getGhostSuggestion(view.state);
+  if (!suggestion || suggestion.candidates.length <= 1) {
+    return false;
+  }
+
+  view.dispatch({
+    effects: cycleCandidateEffect.of(delta)
+  });
   return true;
 }
 
@@ -198,5 +339,17 @@ function dismissSuggestion(view: EditorView): boolean {
   }
 
   clearGhostSuggestion(view);
+  return true;
+}
+
+function refreshSuggestion(
+  view: EditorView,
+  handlers: GhostTextHandlers
+): boolean {
+  if (!getGhostSuggestion(view.state)) {
+    return false;
+  }
+
+  handlers.onRefreshSuggestion(view);
   return true;
 }

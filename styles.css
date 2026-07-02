@@ -5,6 +5,38 @@
   white-space: pre-wrap;
 }
 
+.ai-autocomplete-ghost-counter {
+  margin-left: 0.35em;
+  padding: 0 0.3em;
+  border-radius: 0.35em;
+  font-size: 0.85em;
+  background: var(--background-modifier-border);
+  color: var(--text-muted);
+  opacity: 0.9;
+}
+
+.ai-edit-old {
+  text-decoration: line-through;
+  text-decoration-color: var(--text-error);
+  opacity: 0.6;
+}
+
+.ai-edit-old-focused {
+  opacity: 0.85;
+}
+
+.ai-edit-new {
+  color: var(--text-success, #3a9a3a);
+  pointer-events: none;
+  white-space: pre-wrap;
+}
+
+.ai-edit-new.ai-edit-focused {
+  background: var(--text-selection);
+  border-radius: 0.2em;
+  padding: 0 0.1em;
+}
+
 .ai-autocomplete-status {
   cursor: pointer;
   user-select: none;
@@ -23,4 +55,10 @@
   min-height: 12rem;
   resize: vertical;
   line-height: 1.5;
+}
+
+.ai-autocomplete-shortcut-input {
+  width: 9rem;
+  text-align: center;
+  cursor: pointer;
 }

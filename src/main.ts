@@ -1,11 +1,16 @@
-import { Notice, Plugin } from "obsidian";
+import { Notice, Plugin, Scope } from "obsidian";
+import { EditorView } from "@codemirror/view";
 import { CompletionEngine } from "./completion-engine";
-import { createGhostTextExtension } from "./ghost-text-extension";
+import {
+  createGhostTextExtension,
+  handleConfiguredShortcut
+} from "./ghost-text-extension";
 import {
   createDefaultPromptTemplates,
   normalizePromptTemplates
 } from "./prompt-templates";
 import { AutocompleteSettingTab } from "./settings";
+import { DEFAULT_SHORTCUTS } from "./shortcuts";
 import type { AutocompleteSettings, EngineStatus } from "./types";
 
 const DEFAULT_SETTINGS: AutocompleteSettings = {
@@ -24,6 +29,17 @@ const DEFAULT_SETTINGS: AutocompleteSettings = {
   temperature: 0.3,
   maxTokensOverride: null,
   disableReasoning: true,
+  enableStreaming: false,
+  completionMode: "chat",
+  enableOutlineContext: true,
+  enableStyleSamples: true,
+  enableMultiCandidate: false,
+  candidateCount: 3,
+  enableEditPropagation: false,
+  editPropagationDelayMs: 1500,
+  editPropagationMaxDocChars: 6000,
+  editPropagationExtraGuidance: "",
+  ...DEFAULT_SHORTCUTS,
   promptTemplates: createDefaultPromptTemplates(),
   activePromptTemplateId: "default-chinese-autocomplete",
   enableInCodeBlock: false,
@@ -52,7 +68,35 @@ export default class AutocompletePlugin extends Plugin {
       (status, message) => this.updateStatus(status, message)
     );
 
-    this.registerEditorExtension(createGhostTextExtension(this.engine));
+    this.registerEditorExtension(
+      createGhostTextExtension(this.engine, () => this.settings)
+    );
+    this.registerDomEvent(
+      document,
+      "keydown",
+      (event) => {
+        const target = event.target;
+        if (!(target instanceof HTMLElement) || !this.engine) {
+          return;
+        }
+
+        const view = EditorView.findFromDOM(target);
+        if (
+          view &&
+          handleConfiguredShortcut(
+            view,
+            event,
+            this.engine,
+            () => this.settings
+          )
+        ) {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+        }
+      },
+      { capture: true }
+    );
+    this.registerObsidianShortcutHandler();
     this.addSettingTab(new AutocompleteSettingTab(this));
 
     this.addCommand({
@@ -80,6 +124,34 @@ export default class AutocompletePlugin extends Plugin {
   onunload(): void {
     this.engine?.dispose();
     this.engine = null;
+  }
+
+  private registerObsidianShortcutHandler(): void {
+    const scope = new Scope(this.app.scope);
+    scope.register(null, null, (event) => {
+      const activeElement = document.activeElement;
+      if (!(activeElement instanceof HTMLElement) || !this.engine) {
+        return undefined;
+      }
+
+      const view = EditorView.findFromDOM(activeElement);
+      if (
+        view &&
+        handleConfiguredShortcut(
+          view,
+          event,
+          this.engine,
+          () => this.settings
+        )
+      ) {
+        return false;
+      }
+      return undefined;
+    });
+    this.app.keymap.pushScope(scope);
+    this.register(() => {
+      this.app.keymap.popScope(scope);
+    });
   }
 
   async loadSettings(): Promise<void> {

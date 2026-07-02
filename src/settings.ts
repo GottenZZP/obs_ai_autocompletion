@@ -1,6 +1,7 @@
 import {
   DropdownComponent,
   Notice,
+  Platform,
   PluginSettingTab,
   Setting
 } from "obsidian";
@@ -9,9 +10,17 @@ import {
   createPromptTemplateId,
   DEFAULT_PROMPT_TEMPLATE
 } from "./prompt-templates";
+import {
+  DEFAULT_SHORTCUTS,
+  eventToShortcut,
+  formatShortcutForDisplay,
+  hasShortcutConflict,
+  type ShortcutSettingKey
+} from "./shortcuts";
 import type AutocompletePlugin from "./main";
 import type {
   CompletionLength,
+  CompletionMode,
   MiddleCompletionLength,
   MiddleTriggerMode,
   ProviderPreset
@@ -462,6 +471,186 @@ export class AutocompleteSettingTab extends PluginSettingTab {
       );
 
     new Setting(containerEl)
+      .setName("流式显示补全")
+      .setDesc("默认关闭。开启后，模型生成的内容会逐步显示为 ghost text。")
+      .addToggle((toggle) =>
+        toggle.setValue(settings.enableStreaming).onChange(async (value) => {
+          settings.enableStreaming = value;
+          await this.plugin.saveSettings();
+        })
+      );
+
+    containerEl.createEl("h3", { text: "上下文增强" });
+
+    new Setting(containerEl)
+      .setName("补全模式")
+      .setDesc(
+        "Chat 模式通用；FIM（填充中间）模式直接给模型光标前后文，中间补全更贴合，仅 DeepSeek 等支持 /completions 的服务有效。"
+      )
+      .addDropdown((dropdown) =>
+        dropdown
+          .addOption("chat", "Chat 对话补全")
+          .addOption("fim", "FIM 填充补全")
+          .setValue(settings.completionMode)
+          .onChange(async (value) => {
+            settings.completionMode = value as CompletionMode;
+            await this.plugin.saveSettings();
+          })
+      );
+
+    new Setting(containerEl)
+      .setName("注入笔记大纲")
+      .setDesc("把当前笔记的标题大纲和属性发送给模型，帮助它理解整体主题。")
+      .addToggle((toggle) =>
+        toggle
+          .setValue(settings.enableOutlineContext)
+          .onChange(async (value) => {
+            settings.enableOutlineContext = value;
+            await this.plugin.saveSettings();
+          })
+      );
+
+    new Setting(containerEl)
+      .setName("注入风格示例")
+      .setDesc("附上你在本文较早写的几段文字作为示例，让补全更贴近你的语气和用词。")
+      .addToggle((toggle) =>
+        toggle
+          .setValue(settings.enableStyleSamples)
+          .onChange(async (value) => {
+            settings.enableStyleSamples = value;
+            await this.plugin.saveSettings();
+          })
+      );
+
+    containerEl.createEl("h3", { text: "多候选" });
+
+    new Setting(containerEl)
+      .setName("多候选补全")
+      .setDesc(
+        "每次并发生成多个候选，用切换快捷键循环选择。会按候选数量成倍消耗 token，并在开启时禁用流式显示。"
+      )
+      .addToggle((toggle) =>
+        toggle
+          .setValue(settings.enableMultiCandidate)
+          .onChange(async (value) => {
+            settings.enableMultiCandidate = value;
+            await this.plugin.saveSettings();
+          })
+      );
+
+    addNumberSetting(
+      containerEl,
+      "候选数量",
+      "每次生成的候选数量；越多越发散，但延迟和成本越高。",
+      settings.candidateCount,
+      2,
+      5,
+      async (value) => {
+        settings.candidateCount = value;
+        await this.plugin.saveSettings();
+      }
+    );
+
+    containerEl.createEl("h3", { text: "编辑传播（实验）" });
+
+    new Setting(containerEl)
+      .setName("启用编辑传播")
+      .setDesc(
+        "修改某处后，让模型推断文中其它应当连带修改的地方，以删除线+新词提示；Tab 逐处应用，Esc 全部放弃。独立走 chat 请求（与补全模式无关），会按整篇文档计费。"
+      )
+      .addToggle((toggle) =>
+        toggle
+          .setValue(settings.enableEditPropagation)
+          .onChange(async (value) => {
+            settings.enableEditPropagation = value;
+            await this.plugin.saveSettings();
+          })
+      );
+
+    addNumberSetting(
+      containerEl,
+      "触发延迟（毫秒）",
+      "修改停顿多久后请求编辑传播；过短会频繁请求、消耗 token。",
+      settings.editPropagationDelayMs,
+      300,
+      10000,
+      async (value) => {
+        settings.editPropagationDelayMs = value;
+        await this.plugin.saveSettings();
+      }
+    );
+
+    addNumberSetting(
+      containerEl,
+      "最大文档字数",
+      "文档超过该字数时不触发编辑传播，避免一次请求过大。",
+      settings.editPropagationMaxDocChars,
+      1000,
+      40000,
+      async (value) => {
+        settings.editPropagationMaxDocChars = value;
+        await this.plugin.saveSettings();
+      }
+    );
+
+    new Setting(containerEl)
+      .setName("补充指引")
+      .setDesc(
+        "追加给模型的领域提示（可选），例如术语约定、人名统一规则等。JSON 输出格式与核心规则由插件锁定，此处只作补充参考。"
+      )
+      .addTextArea((text) => {
+        text.inputEl.rows = 4;
+        text.inputEl.addClass("ai-autocomplete-prompt-editor");
+        text.setPlaceholder(
+          "例：这是一篇深度学习笔记，注意 SiLU / GELU / Swish 等激活函数名；人名统一使用全名。"
+        );
+        text
+          .setValue(settings.editPropagationExtraGuidance)
+          .onChange(async (value) => {
+            settings.editPropagationExtraGuidance = value;
+            await this.plugin.saveSettings();
+          });
+      });
+
+    containerEl.createEl("h3", { text: "快捷键" });
+
+    addShortcutSetting(
+      containerEl,
+      this.plugin,
+      "采纳建议",
+      "有补全建议时插入 ghost text。",
+      "acceptShortcut"
+    );
+    addShortcutSetting(
+      containerEl,
+      this.plugin,
+      "取消建议",
+      "有补全建议时将其隐藏。",
+      "dismissShortcut"
+    );
+    addShortcutSetting(
+      containerEl,
+      this.plugin,
+      "重新生成",
+      "丢弃当前建议并立即重新请求。",
+      "regenerateShortcut"
+    );
+    addShortcutSetting(
+      containerEl,
+      this.plugin,
+      "下一个候选",
+      "多候选时切换到下一个建议。",
+      "nextCandidateShortcut"
+    );
+    addShortcutSetting(
+      containerEl,
+      this.plugin,
+      "上一个候选",
+      "多候选时切换到上一个建议。",
+      "prevCandidateShortcut"
+    );
+
+    new Setting(containerEl)
       .setName("代码块中启用")
       .setDesc("默认关闭，开启后允许在 fenced code block 中补全。")
       .addToggle((toggle) =>
@@ -577,4 +766,86 @@ function addNumberSetting(
         await onChange(Math.min(max, Math.max(min, Math.round(value))));
       });
     });
+}
+
+function addShortcutSetting(
+  containerEl: HTMLElement,
+  plugin: AutocompletePlugin,
+  name: string,
+  description: string,
+  settingKey: ShortcutSettingKey
+): void {
+  const setting = new Setting(containerEl)
+    .setName(name)
+    .setDesc(`${description} 聚焦输入框后直接按下新快捷键，留空则禁用。`);
+
+  setting.addText((text) => {
+    const input = text.inputEl;
+    input.readOnly = true;
+    input.addClass("ai-autocomplete-shortcut-input");
+    text
+      .setPlaceholder("未设置")
+      .setValue(
+        formatShortcutForDisplay(
+          plugin.settings[settingKey],
+          Platform.isMacOS
+        )
+      );
+
+    input.addEventListener("focus", () => input.select());
+    input.addEventListener("keydown", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+
+      const shortcut = eventToShortcut(event);
+      if (!shortcut) {
+        return;
+      }
+      if (hasShortcutConflict(plugin.settings, settingKey, shortcut)) {
+        new Notice(
+          `快捷键 ${formatShortcutForDisplay(shortcut, Platform.isMacOS)} 已被其他补全操作使用。`
+        );
+        return;
+      }
+
+      plugin.settings[settingKey] = shortcut;
+      text.setValue(
+        formatShortcutForDisplay(shortcut, Platform.isMacOS)
+      );
+      void plugin.saveSettings();
+    });
+  });
+
+  setting.addButton((button) =>
+    button.setButtonText("清除").onClick(async () => {
+      plugin.settings[settingKey] = "";
+      await plugin.saveSettings();
+      const input = setting.controlEl.querySelector("input");
+      if (input instanceof HTMLInputElement) {
+        input.value = "";
+      }
+    })
+  );
+
+  setting.addButton((button) =>
+    button.setButtonText("恢复默认").onClick(async () => {
+      const shortcut = DEFAULT_SHORTCUTS[settingKey];
+      if (hasShortcutConflict(plugin.settings, settingKey, shortcut)) {
+        new Notice(
+          `默认快捷键 ${formatShortcutForDisplay(shortcut, Platform.isMacOS)} 已被其他补全操作使用。`
+        );
+        return;
+      }
+
+      plugin.settings[settingKey] = shortcut;
+      await plugin.saveSettings();
+      const input = setting.controlEl.querySelector("input");
+      if (input instanceof HTMLInputElement) {
+        input.value = formatShortcutForDisplay(
+          shortcut,
+          Platform.isMacOS
+        );
+      }
+    })
+  );
 }

@@ -31,6 +31,12 @@ The first version should focus only on inline autocomplete. Do not add chat, doc
 | Middle-of-text completion | Optional and disabled by default; inserts ghost text between existing left and right context |
 | Middle trigger modes | Configurable: after editing only (default), or after editing/cursor pause |
 | Middle completion lengths | Separate phrase, sentence (default), and short-paragraph modes |
+| Streaming display | Optional OpenAI-compatible SSE ghost-text updates; disabled by default |
+| Completion mode | Chat (default) or native FIM fill-in-the-middle through the provider `/completions` endpoint |
+| FIM provider path | DeepSeek FIM is served under `/beta`; the client rewrites the base URL automatically in FIM mode |
+| Context enhancement | Optional injection of the note outline/frontmatter and author style samples from the current file; both default on, applied to chat and FIM modes |
+| Multi-candidate | Optional; concurrently generate multiple candidates at spread temperatures, dedupe/rank, and cycle with shortcuts; disabled by default, forces non-streaming |
+| Candidate switching shortcuts | `Alt+]` next and `Alt+[` previous, independently recordable; physical-key normalization handles macOS `Option+[`/`Option+]` |
 | Default completion length | One sentence |
 | Configurable lengths | One sentence, short paragraph, longer paragraph |
 | Code blocks | Disabled by default, configurable |
@@ -38,8 +44,11 @@ The first version should focus only on inline autocomplete. Do not add chat, doc
 | Lists | Enabled by default |
 | UX model | Low-interruption inline ghost text |
 | Accept shortcut | `Tab`, only when a suggestion is visible |
+| Regenerate shortcut | `Shift+Tab`, only when a suggestion is visible |
 | Dismiss shortcut | `Esc` |
-| Non-goals for v0.1 | Chat sidebar, whole-vault RAG, rewrite commands, multi-candidate suggestions, telemetry |
+| Shortcut customization | Accept, dismiss, and regenerate shortcuts are independently recordable and can be disabled |
+| Non-goals (current) | Chat sidebar, whole-vault RAG, rewrite commands, telemetry |
+| Scope note | Multi-candidate suggestions were originally a v0.1 non-goal but were later implemented as an opt-in feature (see Changelog 2026-07-01) |
 
 ## v0.1 Scope
 
@@ -56,7 +65,10 @@ The first version should focus only on inline autocomplete. Do not add chat, doc
 - [x] CodeMirror 6 ghost text rendering.
 - [x] `Tab` accepts the active suggestion.
 - [x] `Esc` dismisses the active suggestion.
+- [x] `Shift+Tab` dismisses the active suggestion and immediately requests another completion.
 - [x] `Tab` keeps Obsidian's default behavior when no suggestion is active.
+- [x] `Shift+Tab` keeps Obsidian's default behavior when no suggestion is active.
+- [x] Accept, dismiss, and regenerate shortcuts are customizable in plugin settings and update without reload.
 - [x] Composition event handling for Chinese IME input.
 - [x] Markdown context guards for frontmatter, code blocks, tables, lists, and quotes.
 - [x] Status bar quick toggle.
@@ -73,12 +85,17 @@ The first version should focus only on inline autocomplete. Do not add chat, doc
 - [x] Max tokens derived from completion length, with optional override.
 - [x] Multiple editable prompt templates with one built-in default.
 - [x] Optional middle-of-text completion with safe boundaries and independent length controls.
+- [x] Optional streaming ghost-text display with cancellation and stale-result protection.
 
-### Not Planned for v0.1
+### Added After Initial v0.1 Scope
 
-- [ ] Streaming completions.
+- [x] Native FIM (fill-in-the-middle) completion mode for providers exposing `/completions` (DeepSeek `/beta`).
+- [x] Context enhancement: current-note outline/frontmatter injection and author style samples.
+- [x] Multiple completion candidates with concurrent generation, dedupe/rank, and shortcut cycling.
+
+### Not Planned
+
 - [ ] Vault-wide semantic retrieval.
-- [ ] Multiple completion candidates.
 - [ ] Provider template management.
 - [ ] AI chat panel.
 - [ ] Full document rewrite.
@@ -105,7 +122,9 @@ The first version should focus only on inline autocomplete. Do not add chat, doc
 │   ├── ghost-text-extension.ts
 │   ├── markdown-context.ts
 │   ├── prompt-templates.ts
-│   └── prompt.ts
+│   ├── prompt.ts
+│   ├── shortcuts.ts
+│   └── sse-decoder.ts
 └── docs
     └── PROJECT_PROGRESS.md
 ```
@@ -117,12 +136,14 @@ The first version should focus only on inline autocomplete. Do not add chat, doc
 | `main.ts` | Plugin lifecycle, settings load/save, editor extension registration, status bar, commands |
 | `settings.ts` | Settings tab UI and validation |
 | `types.ts` | Shared settings and state types |
-| `completion-engine.ts` | Trigger rules, debounce, request lifecycle, cancellation, stale result protection |
-| `openai-compatible-client.ts` | Chat completions request to OpenAI-compatible APIs, including Ollama |
-| `ghost-text-extension.ts` | CodeMirror state, decoration widget, `Tab` and `Esc` handling |
-| `markdown-context.ts` | Lightweight Markdown detection for frontmatter, code fences, tables, lists, and quotes |
-| `prompt.ts` | Chinese autocomplete prompt construction and response cleanup |
+| `completion-engine.ts` | Trigger rules, debounce, request lifecycle, cancellation, stale result protection, multi-candidate concurrency and dedupe/rank |
+| `openai-compatible-client.ts` | Chat and FIM completion requests (streaming and non-streaming) to OpenAI-compatible APIs, including Ollama and DeepSeek `/beta` |
+| `ghost-text-extension.ts` | CodeMirror state, decoration widget with candidate counter, candidate cycling, and shortcut handling |
+| `markdown-context.ts` | Lightweight Markdown detection plus outline, frontmatter, and style-sample extraction |
+| `prompt.ts` | Chinese autocomplete prompt construction, shared context preamble, FIM prefix/suffix, and response cleanup |
 | `prompt-templates.ts` | Built-in prompt template, template ids, and persisted-data normalization |
+| `shortcuts.ts` | Shortcut serialization, matching, conflict detection, macOS labels, and physical-key normalization |
+| `sse-decoder.ts` | Incremental Server-Sent Events frame parser for both streaming transports |
 
 ### Editor Integration
 
@@ -189,6 +210,10 @@ Include:
 - Text before cursor, capped by `maxContextChars`.
 - Small text after cursor, optional and capped.
 - Markdown context flags such as list, quote, code block, table.
+- Optional, toggleable: full-document outline and frontmatter (`enableOutlineContext`).
+- Optional, toggleable: author style samples — complete prose paragraphs sampled from before the context window (`enableStyleSamples`).
+
+The outline/style context is shared by both completion modes: it is added to the chat user message, and injected as a leading HTML comment before the FIM `prompt` so it conditions the model without entering the note.
 
 Do not include:
 
@@ -244,6 +269,17 @@ Post-process responses:
   temperature: 0.3,
   maxTokensOverride: null,
   disableReasoning: true,
+  enableStreaming: false,
+  completionMode: "chat",
+  enableOutlineContext: true,
+  enableStyleSamples: true,
+  enableMultiCandidate: false,
+  candidateCount: 3,
+  acceptShortcut: "Tab",
+  dismissShortcut: "Escape",
+  regenerateShortcut: "Shift+Tab",
+  nextCandidateShortcut: "Alt+]",
+  prevCandidateShortcut: "Alt+[",
   promptTemplates: [{ id: "default-chinese-autocomplete", name: "默认中文补全", prompt: "..." }],
   activePromptTemplateId: "default-chinese-autocomplete",
   enableInCodeBlock: false,
@@ -329,6 +365,12 @@ Post-process responses:
 | 2026-06-30 | Confirmed the updated DeepSeek preset and model connection work in Obsidian with the user's configured API. v0.1 feature scope is complete; release-hardening tests remain. |
 | 2026-06-30 | Added editable multi-template prompt settings with a built-in Chinese default and backward-compatible settings migration. Production build passed, the build was deployed, and the settings UI was verified in Obsidian without losing the existing DeepSeek configuration. |
 | 2026-06-30 | Implemented optional middle-of-text completion with two trigger modes, safe Chinese/Markdown boundaries, independent length controls, right-context deduplication, and stricter ghost-text acceptance validation. Production build and focused prompt tests passed; the build was deployed and its default settings were verified in Obsidian 1.12.7. |
+| 2026-06-30 | Added optional OpenAI-compatible SSE streaming display, disabled by default. Implemented desktop Node streaming, fetch fallback, incremental ghost-text updates, cancellation, and partial-output cleanup. Build, SSE chunk-boundary tests, live Ollama streaming, deployment, and Obsidian 1.12.7 settings verification passed. |
+| 2026-06-30 | Added `Shift+Tab` regeneration for visible suggestions. It clears the current ghost text, cancels any active stream, and immediately starts a fresh completion while preserving normal `Shift+Tab` behavior when no suggestion is visible. Production build, deployment, and Obsidian 1.12.7 plugin reload passed. |
+| 2026-06-30 | Added live shortcut customization for accepting, dismissing, and regenerating suggestions. Settings capture actual key combinations, reject duplicate bindings, support clearing/restoring defaults, and update without plugin reload. Focused shortcut tests, production build, deployment, and Obsidian 1.12.7 capture/restore verification passed. |
+| 2026-06-30 | Initial CodeMirror-only custom-shortcut fix proved insufficient in real Obsidian use because modifier+Tab combinations were intercepted by Obsidian before CodeMirror. Added a plugin-owned top-level Obsidian Scope with CodeMirror and DOM fallbacks. Real Obsidian tests confirmed both `Option+Tab` and `Control+Tab` accepted ghost text into the Markdown document; test insertions were then undone and the user's `Option+Tab` setting restored. |
+| 2026-07-01 | Added context enhancement (note outline/frontmatter injection and author style samples, both default on) and a native FIM completion mode for providers exposing `/completions`, with automatic DeepSeek `/beta` base-URL rewriting. Production build passed and the build was deployed to the active Vault. |
+| 2026-07-01 | Added opt-in multi-candidate completion: concurrent generation at spread temperatures, dedupe/rank, ghost-text `‹i/n›` counter, and `Alt+]`/`Alt+[` cycling (with macOS bracket-key normalization). Multi-candidate forces non-streaming. Production build passed and the build was deployed. Obsidian runtime verification of the new settings and cycling remains. |
 
 ## Open Questions
 
@@ -353,6 +395,17 @@ Post-process responses:
 6. Final responses should mention any progress-file updates.
 
 ## Changelog
+
+### 2026-07-01
+
+- Added context enhancement: full-document outline and frontmatter injection (`enableOutlineContext`) and author style samples drawn from earlier prose in the current note (`enableStyleSamples`), both default on and shared by chat and FIM modes via a reusable context preamble.
+- Added a native FIM completion mode (`completionMode`) using the provider `/completions` endpoint with `prompt`/`suffix`; the client rewrites the DeepSeek base URL to `/beta` in FIM mode, and the outline/style preamble is injected as a leading HTML comment that `cleanCompletion` strips from output.
+- Added opt-in multi-candidate completion (`enableMultiCandidate`, `candidateCount`): concurrent generation at spread temperatures for diversity, dedupe and lightweight rank, and forced non-streaming so all candidates arrive before cycling.
+- Reshaped the ghost-text suggestion to hold `candidates[]` + `activeIndex`, rendered a `‹i/n›` counter widget, and added a `cycleCandidateEffect` that switches candidates without mutating the document.
+- Added `nextCandidateShortcut` (`Alt+]`) and `prevCandidateShortcut` (`Alt+[`) with the existing recordable-shortcut UI, and normalized bracket/punctuation keys from `event.code` so macOS `Option+[`/`Option+]` record and match correctly.
+- Threaded an optional per-request temperature override through the chat and FIM client methods.
+- Updated `README.md` with new feature list entries and sections for completion modes, context enhancement, and multi-candidate; refreshed the limitations note.
+- Verified `npm run build` (type-check plus production bundle) and deployed `main.js`/`manifest.json`/`styles.css` to the active Vault. Obsidian runtime verification of the new settings and candidate cycling remains.
 
 ### 2026-06-30
 
@@ -380,9 +433,20 @@ Post-process responses:
 - Added middle-of-text completion settings, context-aware bridge prompting, independent token budgets, single-line/paragraph constraints, and right-context overlap removal.
 - Added line-suffix snapshots so a middle suggestion can only be accepted while both sides of the insertion point remain unchanged.
 - Plugin-reloaded the deployed build and verified the middle-completion toggle defaults off, trigger mode defaults to edit-only, and middle length defaults to one sentence without losing existing provider or prompt-template settings.
+- Added optional streaming requests and incremental ghost-text rendering while preserving the existing non-streaming path as the default.
+- Added an SSE decoder that handles arbitrary network chunk boundaries, `[DONE]`, API errors, cancellation, and Node/fetch transports.
+- Verified a real Ollama OpenAI-compatible streaming response with `qwen3.5:0.8b-mlx`.
+- Deployed and plugin-reloaded the streaming build in Obsidian 1.12.7; verified the new setting is visible and defaults to the non-streaming path.
+- Added `Shift+Tab` regeneration for active ghost text with immediate retry, stream cancellation, and stale-request protection.
+- Deployed and plugin-reloaded the regeneration build in Obsidian 1.12.7 without losing the existing provider, model, or prompt-template configuration.
+- Added configurable shortcut capture for accept, dismiss, and regenerate actions, including duplicate protection, disable controls, and default restoration.
+- Plugin-reloaded the shortcut build and verified `Mod+J` capture plus default restoration in Obsidian 1.12.7 without changing the user's existing API or prompt configuration.
+- Corrected the earlier CodeMirror-only shortcut fix after real use showed Obsidian still intercepted modifier+Tab combinations.
+- Added a plugin-owned top-level Obsidian shortcut Scope, with CodeMirror and DOM fallbacks, plus macOS-native modifier labels and physical-key normalization.
+- Verified in Obsidian 1.12.7 that both `Option+Tab` and `Control+Tab` accept visible ghost text into the underlying Markdown document; undid both test insertions and restored the user's `Option+Tab` setting.
 
 ## Next Milestone - v0.1 Release Hardening
 
-1. Complete a repeatable Obsidian manual test matrix covering `Tab`, `Esc`, cursor movement, file switching, slow responses, failed requests, Chinese IME, lists, code blocks, and tables.
-2. Add focused automated tests for prompt cleanup, Markdown context detection, trigger eligibility, stale-request handling, and provider-specific API request bodies.
+1. Complete a repeatable Obsidian manual test matrix covering `Tab`, `Esc`, cursor movement, file switching, slow responses, failed requests, Chinese IME, lists, code blocks, tables, FIM mode (DeepSeek `/beta`), context enhancement toggles, and multi-candidate generation/cycling.
+2. Add focused automated tests for prompt cleanup, context-preamble/FIM-prompt construction, Markdown context and outline/style extraction, trigger eligibility, stale-request handling, candidate dedupe/rank, and provider-specific API request bodies.
 3. Prepare the v0.1 release artifacts and installation notes (`main.js`, `manifest.json`, `styles.css`) after all release-blocking tests pass.

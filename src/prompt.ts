@@ -51,6 +51,37 @@ export function getMaxTokens(
   }
 }
 
+export interface FimPrompt {
+  prefix: string;
+  suffix: string;
+}
+
+export function buildContextPreamble(
+  context: CompletionRequestContext,
+  settings: AutocompleteSettings
+): string[] {
+  const lines: string[] = [];
+
+  if (settings.enableOutlineContext) {
+    if (context.frontmatter) {
+      lines.push("笔记属性：", context.frontmatter, "");
+    }
+    if (context.outline.length > 0) {
+      lines.push("笔记大纲：", context.outline.join("\n"), "");
+    }
+  }
+
+  if (settings.enableStyleSamples && context.styleSamples.length > 0) {
+    lines.push(
+      "作者风格示例（仅供模仿语气、用词和句式，不要复述其内容）：",
+      ...context.styleSamples.map((sample) => `- ${sample}`),
+      ""
+    );
+  }
+
+  return lines;
+}
+
 export function buildMessages(
   context: CompletionRequestContext,
   settings: AutocompleteSettings
@@ -88,6 +119,7 @@ export function buildMessages(
         `文件：${context.filePath || "未命名笔记"}`,
         `标题层级：${context.headingChain.join(" > ") || "无"}`,
         "",
+        ...buildContextPreamble(context, settings),
         "光标前内容：",
         "<before>",
         context.before,
@@ -104,6 +136,21 @@ export function buildMessages(
   ];
 }
 
+export function buildFimPrompt(
+  context: CompletionRequestContext,
+  settings: AutocompleteSettings
+): FimPrompt {
+  const preamble = buildContextPreamble(context, settings);
+  // FIM endpoints take a raw prefix/suffix and fill the gap between them.
+  // Inject the outline/style context as a leading HTML comment so it
+  // conditions the model without becoming part of the rendered note.
+  const prefix = preamble.length > 0
+    ? `<!--\n${preamble.join("\n").trim()}\n-->\n${context.before}`
+    : context.before;
+
+  return { prefix, suffix: context.after };
+}
+
 export function cleanCompletion(
   raw: string,
   before: string,
@@ -113,6 +160,7 @@ export function cleanCompletion(
   let text = raw.trim();
 
   text = text.replace(/^```(?:markdown|md|text)?\s*/i, "").replace(/\s*```$/, "");
+  text = text.replace(/^<!--[\s\S]*?-->\s*/, "").replace(/^-->\s*/, "");
   text = text.replace(/^(?:补全|续写|建议)[：:]\s*/u, "");
 
   if (
