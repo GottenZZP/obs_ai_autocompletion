@@ -155,10 +155,12 @@ export class CompletionEngine implements GhostTextHandlers {
     const requestId = ++this.requestId;
     const controller = new AbortController();
     this.controller = controller;
-    const timeout = window.setTimeout(
-      () => controller.abort(),
-      settings.requestTimeoutMs
-    );
+    let timedOut = false;
+    let failed = false;
+    const timeout = window.setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, settings.requestTimeoutMs);
 
     this.onStatus("requesting");
 
@@ -230,6 +232,10 @@ export class CompletionEngine implements GhostTextHandlers {
         ];
       }
 
+      if (timedOut) {
+        // Multi-candidate requests settle instead of rejecting on abort.
+        throw createTimeoutError(settings.requestTimeoutMs);
+      }
       if (isStale()) {
         return;
       }
@@ -237,8 +243,19 @@ export class CompletionEngine implements GhostTextHandlers {
       showCandidates(rawList);
       this.onStatus("idle");
     } catch (error) {
-      if (!isAbortError(error)) {
+      if (timedOut) {
+        // Keep any partially streamed text: it is still usable. A newer
+        // request owns the status once this one has been superseded.
         if (requestId === this.requestId) {
+          failed = true;
+          this.onStatus(
+            "error",
+            createTimeoutError(settings.requestTimeoutMs).message
+          );
+        }
+      } else if (!isAbortError(error)) {
+        if (requestId === this.requestId) {
+          failed = true;
           clearGhostSuggestion(view);
         }
         const message =
@@ -250,7 +267,7 @@ export class CompletionEngine implements GhostTextHandlers {
       if (this.controller === controller) {
         this.controller = null;
       }
-      if (requestId === this.requestId && !controller.signal.aborted) {
+      if (requestId === this.requestId && !failed) {
         this.onStatus("idle");
       }
     }
@@ -510,6 +527,12 @@ function isSafeMiddleBoundary(
   }
 
   return !isLikelyIncompleteMarkdownToken(linePrefix);
+}
+
+function createTimeoutError(timeoutMs: number): Error {
+  return new Error(
+    `AI 自动补全请求超时（${timeoutMs / 1000} 秒）。本地模型首次加载较慢，可在设置中调大「请求超时」。`
+  );
 }
 
 function isAbortError(error: unknown): boolean {
