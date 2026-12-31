@@ -266,7 +266,7 @@ export function handleConfiguredShortcut(
   } else if (matchesShortcut(event, settings.regenerateShortcut)) {
     handled = refreshSuggestion(view, handlers);
   } else if (matchesShortcut(event, settings.dismissShortcut)) {
-    handled = dismissSuggestion(view);
+    handled = dismissSuggestion(view, handlers);
   } else if (matchesShortcut(event, settings.nextCandidateShortcut)) {
     handled = cycleSuggestion(view, 1);
   } else if (matchesShortcut(event, settings.prevCandidateShortcut)) {
@@ -333,12 +333,15 @@ function cycleSuggestion(view: EditorView, delta: number): boolean {
   return true;
 }
 
-function dismissSuggestion(view: EditorView): boolean {
+function dismissSuggestion(
+  view: EditorView,
+  handlers: GhostTextHandlers
+): boolean {
   if (!getGhostSuggestion(view.state)) {
     return false;
   }
 
-  clearGhostSuggestion(view);
+  handlers.onDismissSuggestion(view);
   return true;
 }
 

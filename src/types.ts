@@ -113,6 +113,7 @@ export interface GhostTextHandlers {
   onViewUpdate(view: EditorView, docChanged: boolean, selectionChanged: boolean, accepted: boolean): void;
   onDocEdit(view: EditorView, edit: DocEditInfo): void;
   onRefreshSuggestion(view: EditorView): void;
+  onDismissSuggestion(view: EditorView): void;
   onCompositionStart(view: EditorView): void;
   onCompositionEnd(view: EditorView): void;
   onBlur(view: EditorView): void;

@@ -84,6 +84,14 @@ export class CompletionEngine implements GhostTextHandlers {
     void this.requestCompletion(view, "edit");
   }
 
+  onDismissSuggestion(view: EditorView): void {
+    this.activeView = view;
+    clearGhostSuggestion(view);
+    // Also abort the request: when streaming, the next chunk would otherwise
+    // bring the dismissed suggestion back.
+    this.cancelPending();
+  }
+
   onCompositionEnd(view: EditorView): void {
     this.activeView = view;
     this.composingViews.delete(view);
