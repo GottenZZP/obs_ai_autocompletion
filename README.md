@@ -2,6 +2,10 @@
 
 面向中文笔记的 Obsidian AI 自动补全插件：停下输入，插件就在光标后用灰色文字给出续写建议，按 `Tab` 采纳，继续打字则自动消失。
 
+![演示：输入半句话后出现灰色续写建议，用快捷键切换候选，按 Tab 采纳](assets/demo.gif)
+
+<sub>演示使用 DeepSeek，并开启了「多候选补全」（默认关闭）。等待时间经过剪辑，实际速度取决于模型和网络。</sub>
+
 支持本地 Ollama、DeepSeek，以及其他 OpenAI-compatible 接口。使用本地模型时，笔记内容不需要离开你的电脑。
 
 *Xuxie (续写, "continue writing") is a Chinese-first AI ghost-text autocomplete plugin for Obsidian. Works with Ollama, DeepSeek and other OpenAI-compatible APIs.*

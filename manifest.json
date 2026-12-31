@@ -1,7 +1,7 @@
 {
   "id": "xuxie",
   "name": "Xuxie - Continue Writing in Chinese",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "minAppVersion": "1.5.0",
   "description": "Continue your Chinese writing with inline AI autocomplete. 中文 AI 续写与自动补全，支持 Ollama、DeepSeek 等 OpenAI-compatible 接口.",
   "author": "gottenzzp",
