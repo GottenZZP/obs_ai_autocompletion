@@ -1,10 +1,10 @@
-# AI Autocomplete for Obsidian
+# 续写 Xuxie
 
-面向中文笔记的 AI 自动补全插件：停下输入，插件就在光标后用灰色文字给出续写建议，按 `Tab` 采纳，继续打字则自动消失。
+面向中文笔记的 Obsidian AI 自动补全插件：停下输入，插件就在光标后用灰色文字给出续写建议，按 `Tab` 采纳，继续打字则自动消失。
 
 支持本地 Ollama、DeepSeek，以及其他 OpenAI-compatible 接口。使用本地模型时，笔记内容不需要离开你的电脑。
 
-*A Chinese-first AI ghost-text autocomplete plugin for Obsidian. Works with Ollama, DeepSeek and other OpenAI-compatible APIs.*
+*Xuxie (续写, "continue writing") is a Chinese-first AI ghost-text autocomplete plugin for Obsidian. Works with Ollama, DeepSeek and other OpenAI-compatible APIs.*
 
 ## 特点
 
@@ -17,13 +17,28 @@
 
 ## 安装
 
-> **注意**：本插件尚未上架 Obsidian 社区插件市场。市场里有一个同名的 `AI Autocomplete`，那是其他作者的插件，请按下面的方式安装。
+本插件尚未上架 Obsidian 社区插件市场，请手动安装：
 
 1. 在 [Releases](../../releases) 页面下载最新版本的 `main.js`、`manifest.json`、`styles.css`。
-2. 在你的 vault 中创建目录 `.obsidian/plugins/ai-autocomplete/`，把三个文件放进去。如果已经装了市场里的同名插件，请先卸载，两者使用相同的目录。
-3. 重启 Obsidian，在「设置 → 第三方插件」中启用 `AI Autocomplete`。
+2. 在你的 vault 中创建目录 `.obsidian/plugins/xuxie/`，把三个文件放进去。
+3. 重启 Obsidian，在「设置 → 第三方插件」中启用 `Xuxie - Continue Writing in Chinese`。
 
 需要 Obsidian 1.5.0 或更高版本。
+
+<details>
+<summary>从旧版 <code>ai-autocomplete</code>（0.2.0 及更早）迁移设置</summary>
+
+插件改名后，Obsidian 会把它当成一个新插件，旧设置需要手动复制一次：
+
+1. 完全退出 Obsidian。
+2. 按上面的步骤建好 `.obsidian/plugins/xuxie/`，放入新版的三个文件。
+3. 把旧目录 `.obsidian/plugins/ai-autocomplete/` 里的 `data.json` 复制到 `xuxie/`。里面有你的模型、提示词模板、快捷键和 API Key。
+4. 打开 Obsidian，在「设置 → 第三方插件」中关闭旧的 `AI Autocomplete`，启用 `Xuxie - Continue Writing in Chinese`。两者不要同时启用。
+5. 确认设置都在、补全正常后，再卸载旧插件。卸载会删除旧目录和其中的 `data.json`。
+
+如果你在 Obsidian 的「快捷键」页给「切换 AI 自动补全」命令绑定过按键，需要重新绑定。
+
+</details>
 
 ## 快速开始
 
@@ -152,7 +167,7 @@ Qwen 3.5 等思考模型可能把 token 用在推理上。请保持「关闭模�
 | 编辑传播（默认关闭） | **整篇笔记**和你这次的改动 |
 
 - 数据只发往你在设置中填写的 Base URL，插件不内置服务商账号或密钥，也没有遥测和统计。
-- API Key **以明文**保存在 vault 的 `.obsidian/plugins/ai-autocomplete/data.json` 中。如果用 Git 或云盘同步 vault，请排除这个文件，不要把它公开。
+- API Key **以明文**保存在 vault 的 `.obsidian/plugins/xuxie/data.json` 中。如果用 Git 或云盘同步 vault，请排除这个文件，不要把它公开。
 - 使用云端服务时，数据如何处理取决于服务商的隐私政策。不希望笔记离开本机时，请使用本机运行的模型。
 
 ## 使用限制
@@ -169,7 +184,7 @@ npm ci
 npm run build
 ```
 
-`npm run build` 会先做 TypeScript 类型检查，再打包生成 `main.js`。开发时用 `npm run dev` 监听改动。把 `main.js`、`manifest.json`、`styles.css` 复制到测试 vault 的 `.obsidian/plugins/ai-autocomplete/` 目录即可调试。项目目前没有自动化测试。
+`npm run build` 会先做 TypeScript 类型检查，再打包生成 `main.js`。开发时用 `npm run dev` 监听改动。把 `main.js`、`manifest.json`、`styles.css` 复制到测试 vault 的 `.obsidian/plugins/xuxie/` 目录即可调试。项目目前没有自动化测试。
 
 一次补全的处理流程：
 
